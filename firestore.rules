@@ -1,0 +1,71 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper: check if the requester is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Helper: check if the requester is an admin
+    function isAdmin() {
+      return isAuthenticated() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Helper: check if the requester owns the document
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // ── users ──────────────────────────────────────────────────────────────
+    match /users/{userId} {
+      // Users can read their own profile; admin can read all
+      allow read: if isOwner(userId) || isAdmin();
+      // Only admin can create/update user docs (role promotion etc.)
+      allow write: if isAdmin();
+    }
+
+    // ── students ───────────────────────────────────────────────────────────
+    match /students/{studentId} {
+      // Parents can only read their own students
+      allow read: if isAdmin() ||
+        (isAuthenticated() && resource.data.parentId == request.auth.uid);
+      // Admin can fully manage students
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ── availability_slots ─────────────────────────────────────────────────
+    match /availability_slots/{slotId} {
+      // All authenticated users can read slots
+      allow read: if isAuthenticated();
+      // Only admin can create, update, delete slots
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ── schedule_requests ──────────────────────────────────────────────────
+    match /schedule_requests/{requestId} {
+      // Parents can read their own requests; admin reads all
+      allow read: if isAdmin() ||
+        (isAuthenticated() && resource.data.parentId == request.auth.uid);
+
+      // Parents can create requests only for themselves
+      allow create: if isAuthenticated() &&
+        request.resource.data.parentId == request.auth.uid &&
+        request.resource.data.status == 'pending';
+
+      // Only admin can update (approve/reject)
+      allow update, delete: if isAdmin();
+    }
+
+    // ── confirmed_sessions ─────────────────────────────────────────────────
+    match /confirmed_sessions/{sessionId} {
+      // Parents can read their own sessions; admin reads all
+      allow read: if isAdmin() ||
+        (isAuthenticated() && resource.data.parentId == request.auth.uid);
+      // Only admin (via transaction) can create/update/delete sessions
+      allow write: if isAdmin();
+    }
+  }
+}
